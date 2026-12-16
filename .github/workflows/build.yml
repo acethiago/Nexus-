@@ -1,3 +1,4 @@
+
 name: Build Nexus Play APK
 
 on:
@@ -33,12 +34,12 @@ jobs:
           set -e
 
           PROJECT_FILE=$(find "$GITHUB_WORKSPACE" \
-            -type f -name "settings.gradle.kts" \
+            -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
             -not -path "*/.git/*" | head -n 1 || true)
 
           if [ -z "$PROJECT_FILE" ]; then
             ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-              -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+              -maxdepth 3 -type f -iname "*.zip" | head -n 1)
 
             if [ -z "$ZIP_FILE" ]; then
               echo "ERRO: Projeto Android ou ZIP não encontrado."
@@ -49,26 +50,49 @@ jobs:
             unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nexus-unpacked"
 
             PROJECT_FILE=$(find "$RUNNER_TEMP/nexus-unpacked" \
-              -type f -name "settings.gradle.kts" | head -n 1)
+              -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+              | head -n 1 || true)
           fi
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERRO: settings.gradle.kts não encontrado."
+            echo "ERRO: Arquivos Gradle não encontrados."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Projeto encontrado em: $PROJECT_DIR"
+          echo "Projeto encontrado: $PROJECT_DIR"
+
+          test -f "$PROJECT_DIR/app/build.gradle.kts" -o \
+               -f "$PROJECT_DIR/app/build.gradle"
+
+      - name: Habilitar AndroidX
+        shell: bash
+        run: |
+          touch "$PROJECT_DIR/gradle.properties"
+
+          grep -qxF "android.useAndroidX=true" \
+            "$PROJECT_DIR/gradle.properties" || \
+            echo "android.useAndroidX=true" >> "$PROJECT_DIR/gradle.properties"
+
+          grep -qxF "android.enableJetifier=true" \
+            "$PROJECT_DIR/gradle.properties" || \
+            echo "android.enableJetifier=true" >> "$PROJECT_DIR/gradle.properties"
 
       - name: Preparar Three.js
+        shell: bash
         run: |
+          set -e
+
           mkdir -p "$PROJECT_DIR/app/src/main/assets/lib"
 
-          curl -fL --retry 3 \
-            https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js \
-            -o "$PROJECT_DIR/app/src/main/assets/lib/three.min.js"
+          if [ ! -s "$PROJECT_DIR/app/src/main/assets/lib/three.min.js" ]; then
+            curl --fail --location --retry 3 \
+              https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js \
+              --output "$PROJECT_DIR/app/src/main/assets/lib/three.min.js"
+          fi
 
           test -s "$PROJECT_DIR/app/src/main/assets/lib/three.min.js"
 
@@ -77,6 +101,12 @@ jobs:
           gradle --no-daemon --stacktrace \
             -p "$PROJECT_DIR" :app:assembleDebug
 
+      - name: Verificar APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
@@ -84,3 +114,4 @@ jobs:
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+          
